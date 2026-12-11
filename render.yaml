@@ -1,0 +1,19 @@
+# Render.com deployment configuration for NITHU AI
+# This file enables one-click deployment to Render
+
+services:
+  - type: web
+    name: nithu-ai
+    env: python
+    region: singapore
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-6-luna
+    autoDeploy: true
