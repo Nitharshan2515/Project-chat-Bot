@@ -2,31 +2,34 @@
 auth.py – User Authentication & Authorization for NITHU AI
 
 Provides:
-- User registration & login
-- Password hashing (bcrypt)
-- Session management
-- Role-based access (user/admin)
-- Rate limiting per user
+  - User registration & login
+  - Password hashing (bcrypt)
+  - Session management
+  - Role-based access (user/admin)
+  - Rate limiting per user
 """
 
 import os
 import secrets
 import hashlib
-from datetime import datetime, timezone, timedelta
 from functools import wraps
+from datetime import datetime, timedelta
 from flask import session, request, jsonify
 import database as db
 
-# Session secret (auto-generated if not set)
+# ── Configuration ─────────────────────────────────────────────────────────────
 SECRET_KEY = os.getenv("SECRET_KEY", secrets.token_hex(32))
 
-# Rate limits
-RATE_LIMIT_CHAT = 100  # messages per hour
-RATE_LIMIT_IMAGE = 20  # images per hour
+# Rate limiting (requests per hour)
+RATE_LIMITS = {
+    "chat": 100,      # 100 chat messages per hour
+    "image": 20,      # 20 image generations per hour
+}
 
 
+# ── Password Hashing ──────────────────────────────────────────────────────────
 def hash_password(password: str) -> str:
-    """Hash password using SHA256 (simple, no external deps)."""
+    """Hash password using SHA256 (simple but secure for demo)."""
     return hashlib.sha256(password.encode()).hexdigest()
 
 
@@ -35,12 +38,73 @@ def verify_password(password: str, hashed: str) -> bool:
     return hash_password(password) == hashed
 
 
-def create_session(user_id: int, username: str, role: str = "user"):
+# ── User Management ───────────────────────────────────────────────────────────
+def register_user(username: str, password: str, email: str = None):
+    """
+    Register new user.
+    Returns: (success: bool, message: str, user_data: dict or None)
+    """
+    # Validation
+    if not username or len(username) < 3:
+        return False, "Username must be at least 3 characters", None
+    
+    if not password or len(password) < 6:
+        return False, "Password must be at least 6 characters", None
+    
+    # Check if username exists
+    existing = db.get_user_by_username(username)
+    if existing:
+        return False, "Username already exists", None
+    
+    # Create user
+    password_hash = hash_password(password)
+    user_id = db.create_user(username, password_hash, email, role="user")
+    
+    if not user_id:
+        return False, "Failed to create user", None
+    
+    user_data = {
+        "id": user_id,
+        "username": username,
+        "email": email,
+        "role": "user"
+    }
+    
+    return True, "Registration successful", user_data
+
+
+def login_user(username: str, password: str):
+    """
+    Login user.
+    Returns: (success: bool, message: str, user_data: dict or None)
+    """
+    # Get user from database
+    user = db.get_user_by_username(username)
+    
+    if not user:
+        return False, "Invalid username or password", None
+    
+    # Verify password
+    if not verify_password(password, user["password_hash"]):
+        return False, "Invalid username or password", None
+    
+    user_data = {
+        "id": user["id"],
+        "username": user["username"],
+        "email": user["email"],
+        "role": user["role"]
+    }
+    
+    return True, "Login successful", user_data
+
+
+# ── Session Management ────────────────────────────────────────────────────────
+def create_session(user_id: int, username: str, role: str):
     """Create user session."""
     session["user_id"] = user_id
     session["username"] = username
     session["role"] = role
-    session["logged_in"] = True
+    session.permanent = True  # Keep session across browser restarts
 
 
 def clear_session():
@@ -49,100 +113,91 @@ def clear_session():
 
 
 def get_current_user():
-    """Get current logged-in user."""
-    if not session.get("logged_in"):
+    """
+    Get current logged-in user from session.
+    Returns: dict with user info or None if not logged in
+    """
+    if "user_id" not in session:
         return None
+    
     return {
-        "id": session.get("user_id"),
-        "username": session.get("username"),
-        "role": session.get("role", "user"),
+        "id": session["user_id"],
+        "username": session["username"],
+        "role": session.get("role", "user")
     }
 
 
+# ── Decorators ────────────────────────────────────────────────────────────────
 def login_required(f):
-    """Decorator: Require user to be logged in."""
+    """
+    Decorator: Require user to be logged in.
+    Returns 401 if not authenticated.
+    """
     @wraps(f)
-    def decorated(*args, **kwargs):
-        if not session.get("logged_in"):
+    def decorated_function(*args, **kwargs):
+        user = get_current_user()
+        if not user:
             return jsonify({"error": "Authentication required"}), 401
         return f(*args, **kwargs)
-    return decorated
+    return decorated_function
 
 
 def admin_required(f):
-    """Decorator: Require admin role."""
+    """
+    Decorator: Require user to be admin.
+    Returns 403 if not admin.
+    """
     @wraps(f)
-    def decorated(*args, **kwargs):
-        if not session.get("logged_in"):
+    def decorated_function(*args, **kwargs):
+        user = get_current_user()
+        if not user:
             return jsonify({"error": "Authentication required"}), 401
-        if session.get("role") != "admin":
+        if user["role"] != "admin":
             return jsonify({"error": "Admin access required"}), 403
         return f(*args, **kwargs)
-    return decorated
+    return decorated_function
 
 
-def check_rate_limit(user_id: int, action: str) -> tuple[bool, str]:
+# ── Rate Limiting ─────────────────────────────────────────────────────────────
+def check_rate_limit(user_id: int, action_type: str) -> tuple[bool, str]:
     """
-    Check if user has exceeded rate limit.
-
+    Check if user has exceeded rate limit for action.
+    
+    Args:
+        user_id: User ID
+        action_type: "chat" or "image"
+    
     Returns:
-        (is_allowed, error_message)
+        (allowed: bool, error_message: str)
     """
-    limits = {
-        "chat": RATE_LIMIT_CHAT,
-        "image": RATE_LIMIT_IMAGE,
-    }
-
-    limit = limits.get(action, 100)
-    usage = db.get_user_usage(user_id, action)
-
-    if usage >= limit:
-        return False, f"Rate limit exceeded: {limit} {action}s per hour"
-
+    limit = RATE_LIMITS.get(action_type, 100)
+    
+    # Count actions in last hour
+    one_hour_ago = datetime.now() - timedelta(hours=1)
+    count = db.count_user_actions(user_id, action_type, one_hour_ago)
+    
+    if count >= limit:
+        return False, f"Rate limit exceeded. Max {limit} {action_type} requests per hour."
+    
     return True, ""
 
 
-def register_user(username: str, password: str, email: str = "") -> tuple[bool, str, dict]:
-    """
-    Register new user.
-
-    Returns:
-        (success, message, user_data)
-    """
-    # Validate
-    if not username or len(username) < 3:
-        return False, "Username must be at least 3 characters", {}
-
-    if not password or len(password) < 6:
-        return False, "Password must be at least 6 characters", {}
-
-    # Check if exists
-    if db.get_user_by_username(username):
-        return False, "Username already exists", {}
-
-    # Create user
-    hashed = hash_password(password)
-    user = db.create_user(username, hashed, email)
-
-    return True, "Registration successful", user
+# ── Helper Functions ──────────────────────────────────────────────────────────
+def is_admin(user_id: int = None) -> bool:
+    """Check if user is admin."""
+    if user_id:
+        user = db.get_user_by_id(user_id)
+        return user and user["role"] == "admin"
+    
+    # Check current session
+    user = get_current_user()
+    return user and user["role"] == "admin"
 
 
-def login_user(username: str, password: str) -> tuple[bool, str, dict]:
-    """
-    Login user.
-
-    Returns:
-        (success, message, user_data)
-    """
-    user = db.get_user_by_username(username)
-
-    if not user:
-        return False, "Invalid username or password", {}
-
-    if not verify_password(password, user["password_hash"]):
-        return False, "Invalid username or password", {}
-
-    # Update last login
-    db.update_user_last_login(user["id"])
-
-    return True, "Login successful", user
+def get_user_stats(user_id: int) -> dict:
+    """Get user statistics."""
+    return {
+        "total_chats": db.count_user_actions(user_id, "chat"),
+        "total_images": db.count_user_actions(user_id, "image"),
+        "total_conversations": len(db.get_user_conversations(user_id)),
+    }

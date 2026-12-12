@@ -167,19 +167,19 @@ def admin_list_users():
 
 # ── Conversations ─────────────────────────────────────────────────────────────
 @app.route("/api/conversations", methods=["GET"])
-@auth.login_required
 def list_conversations():
     """List conversations for current user."""
-    user = auth.get_current_user()
+    # Default user (no auth for now)
+    user = {"id": 1, "username": "default", "role": "user"}
     convs = db.get_user_conversations(user["id"])
     return _ok({"conversations": convs})
 
 
 @app.route("/api/conversations", methods=["POST"])
-@auth.login_required
 def create_conversation():
     """Create conversation for current user."""
-    user = auth.get_current_user()
+    # Default user (no auth for now)
+    user = {"id": 1, "username": "default", "role": "user"}
     data  = request.get_json(silent=True) or {}
     title = str(data.get("title", "New Chat"))[:120].strip() or "New Chat"
     conv_type = str(data.get("type", "chat"))
@@ -223,9 +223,9 @@ def delete_all_conversations():
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
 @app.route("/api/chat", methods=["POST"])
-@auth.login_required
 def chat():
-    user = auth.get_current_user()
+    # Default user (no auth for now)
+    user = {"id": 1, "username": "default", "role": "user"}
     data = request.get_json(silent=True) or {}
 
     # ── Validate input ────────────────────────────────────────────────────────
