@@ -13,8 +13,9 @@ import os
 import secrets
 import hashlib
 from functools import wraps
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from flask import session, request, jsonify
+from werkzeug.security import generate_password_hash, check_password_hash
 import database as db
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -29,13 +30,17 @@ RATE_LIMITS = {
 
 # ── Password Hashing ──────────────────────────────────────────────────────────
 def hash_password(password: str) -> str:
-    """Hash password using SHA256 (simple but secure for demo)."""
-    return hashlib.sha256(password.encode()).hexdigest()
+    """Hash password using Werkzeug PBKDF2."""
+    return generate_password_hash(password)
 
 
 def verify_password(password: str, hashed: str) -> bool:
-    """Verify password against hash."""
-    return hash_password(password) == hashed
+    """Verify password against Werkzeug hash or legacy SHA-256 hex digest."""
+    if not hashed:
+        return False
+    if len(hashed) == 64 and all(c in "0123456789abcdef" for c in hashed.lower()):
+        return hashlib.sha256(password.encode()).hexdigest() == hashed
+    return check_password_hash(hashed, password)
 
 
 # ── User Management ───────────────────────────────────────────────────────────
@@ -58,13 +63,13 @@ def register_user(username: str, password: str, email: str = None):
     
     # Create user
     password_hash = hash_password(password)
-    user_id = db.create_user(username, password_hash, email, role="user")
-    
-    if not user_id:
+    created = db.create_user(username, password_hash, email or "", role="user")
+
+    if not created or not created.get("id"):
         return False, "Failed to create user", None
-    
+
     user_data = {
-        "id": user_id,
+        "id": created["id"],
         "username": username,
         "email": email,
         "role": "user"
@@ -172,8 +177,8 @@ def check_rate_limit(user_id: int, action_type: str) -> tuple[bool, str]:
     """
     limit = RATE_LIMITS.get(action_type, 100)
     
-    # Count actions in last hour
-    one_hour_ago = datetime.now() - timedelta(hours=1)
+    # Count actions in last hour (UTC to match database timestamps)
+    one_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
     count = db.count_user_actions(user_id, action_type, one_hour_ago)
     
     if count >= limit:

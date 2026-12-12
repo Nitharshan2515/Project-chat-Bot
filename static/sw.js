@@ -3,13 +3,14 @@
  * Provides offline capability and faster loading
  */
 
-const CACHE_NAME = 'nithu-ai-v1';
+const CACHE_NAME = 'nithu-ai-v2';
 const urlsToCache = [
   '/',
   '/static/css/style.css',
   '/static/js/app.js',
   '/static/images/logo.svg',
   '/static/images/icon-512.svg',
+  '/static/images/favicon.svg',
   '/static/manifest.json'
 ];
 
@@ -30,8 +31,8 @@ self.addEventListener('fetch', event => {
   // Skip non-GET requests
   if (event.request.method !== 'GET') return;
 
-  // Skip API calls (always fetch fresh)
-  if (event.request.url.includes('/api/')) {
+  // Skip API calls and health checks (always fetch fresh)
+  if (event.request.url.includes('/api/') || event.request.url.includes('/health')) {
     event.respondWith(fetch(event.request));
     return;
   }

@@ -4,7 +4,7 @@ from app import app
 import json
 
 print("\n" + "="*70)
-print("🚀 NITHU AI - LIVE TEST WITH gpt-6-luna")
+print("🚀 NITHU AI - LIVE TEST")
 print("="*70)
 
 client = app.test_client()

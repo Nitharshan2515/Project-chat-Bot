@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 import ai_service
 
-print("Testing OpenAI connection...")
+print("Testing AI connection...")
 try:
     reply = ai_service.get_ai_reply([
         {"role": "user", "content": "Just say: NITHU AI is working perfectly!"}

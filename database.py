@@ -159,10 +159,32 @@ def save_message(conv_id: int, role: str, content: str) -> dict:
 def get_messages(conv_id: int) -> list[dict]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
             (conv_id,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def delete_last_assistant_message(conv_id: int) -> bool:
+    """Delete the most recent message in a conversation if it is an assistant reply."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, role FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+            (conv_id,),
+        ).fetchone()
+        if row and row["role"] == "assistant":
+            conn.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+            return True
+    return False
+
+
+def get_default_user_id() -> int:
+    """Return the primary user id (falling back to the first user in the table)."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT id FROM users ORDER BY id ASC LIMIT 1").fetchone()
+        if row:
+            return int(row["id"])
+    return 1
 
 
 def touch_conversation(conv_id: int) -> None:

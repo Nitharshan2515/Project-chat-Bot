@@ -11,10 +11,11 @@ def test_detection():
     print("Testing image request detection...")
 
     tests = [
-        ("generate cat", True),
-        ("create sunset", True),
+        ("generate image cat", True),
+        ("create image sunset", True),
         ("draw landscape", True),
         ("hello world", False),
+        ("Generate creative ideas", False),
         ("cat image generate pannu", True),
     ]
 

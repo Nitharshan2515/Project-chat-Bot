@@ -68,14 +68,12 @@ def home():
 # ── Health ────────────────────────────────────────────────────────────────────
 @app.route("/health")
 def health():
-    api_key_set = bool(
-        os.getenv("OPENAI_API_KEY", "").strip()
-        and os.getenv("OPENAI_API_KEY") not in ("your_api_key_here", "sk-...")
-    )
+    status = ai_service.get_provider_status()
     return _ok({
         "status": "ok",
-        "api_key_configured": api_key_set,
-        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+        "provider": status["provider"],
+        "api_key_configured": status["api_key_configured"],
+        "model": status["model"],
         "db": db.DB_PATH,
     })
 
@@ -169,22 +167,20 @@ def admin_list_users():
 @app.route("/api/conversations", methods=["GET"])
 def list_conversations():
     """List conversations for current user."""
-    # Default user (no auth for now)
-    user = {"id": 1, "username": "default", "role": "user"}
-    convs = db.get_user_conversations(user["id"])
+    user_id = db.get_default_user_id()
+    convs = db.get_user_conversations(user_id)
     return _ok({"conversations": convs})
 
 
 @app.route("/api/conversations", methods=["POST"])
 def create_conversation():
     """Create conversation for current user."""
-    # Default user (no auth for now)
-    user = {"id": 1, "username": "default", "role": "user"}
-    data  = request.get_json(silent=True) or {}
+    user_id = db.get_default_user_id()
+    data = request.get_json(silent=True) or {}
     title = str(data.get("title", "New Chat"))[:120].strip() or "New Chat"
     conv_type = str(data.get("type", "chat"))
 
-    conv = db.create_conversation(title, conv_type, user["id"])
+    conv = db.create_conversation(title, conv_type, user_id)
     return _ok({"conversation": conv}, 201)
 
 
@@ -224,13 +220,20 @@ def delete_all_conversations():
 # ── Chat ──────────────────────────────────────────────────────────────────────
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    # Default user (no auth for now)
-    user = {"id": 1, "username": "default", "role": "user"}
+    user_id = db.get_default_user_id()
     data = request.get_json(silent=True) or {}
 
     # ── Validate input ────────────────────────────────────────────────────────
-    conv_id = data.get("conversation_id")
+    raw_conv_id = data.get("conversation_id")
+    conv_id = None
+    if raw_conv_id is not None and raw_conv_id != "":
+        try:
+            conv_id = int(raw_conv_id)
+        except (TypeError, ValueError):
+            return _error("Invalid conversation_id.")
+
     user_text = str(data.get("message", "")).strip()
+    regenerate = bool(data.get("regenerate", False))
 
     if not user_text:
         return _error("Message cannot be empty.")
@@ -241,20 +244,20 @@ def chat():
     is_image_request, image_prompt, options = free_image_service.detect_image_request(user_text)
 
     if is_image_request and image_prompt:
-        # Check rate limit for images
-        allowed, error_msg = auth.check_rate_limit(user["id"], "image")
+        allowed, error_msg = auth.check_rate_limit(user_id, "image")
         if not allowed:
             return _error(error_msg, 429)
 
-        # Handle FREE image generation with Stable Diffusion
         try:
-            style = options.get("style", "realistic")
-            aspect_ratio = options.get("aspect_ratio", "1:1")
+            req_style = str(data.get("style") or "").strip()
+            req_ratio = str(data.get("aspect_ratio") or "").strip()
+            style = req_style if req_style in free_image_service.STYLE_PRESETS else options.get("style", "realistic")
+            aspect_ratio = req_ratio if req_ratio in free_image_service.ASPECT_RATIOS else options.get("aspect_ratio", "1:1")
 
             result = free_image_service.generate_image(
                 image_prompt,
                 style=style,
-                aspect_ratio=aspect_ratio
+                aspect_ratio=aspect_ratio,
             )
 
             if not result.get("success"):
@@ -262,28 +265,30 @@ def chat():
 
             image_url = result["url"]
             enhanced_prompt = result.get("enhanced_prompt", image_prompt)
-            model = result.get("model", "stable-diffusion")
+            model = result.get("model", "pollinations/flux")
 
-            # Create response with image
-            reply = f"🎨 **Generated Image**\n\n*{enhanced_prompt}*\n\n![Generated Image]({image_url})\n\n📐 Size: {aspect_ratio} | 🎭 Style: {style}\n💡 Model: {model.split('/')[-1]}"
+            reply = (
+                f"🎨 **Generated Image**\n\n*{enhanced_prompt}*\n\n"
+                f"![Generated Image]({image_url})\n\n"
+                f"📐 Size: {aspect_ratio} | 🎭 Style: {style}\n"
+                f"💡 Model: {model.split('/')[-1]}"
+            )
 
-            # Resolve / create conversation
             if conv_id:
-                conv = db.get_conversation(int(conv_id))
-                if not conv or conv["user_id"] != user["id"]:
+                conv = db.get_conversation(conv_id)
+                if not conv or conv["user_id"] != user_id:
                     return _error("Conversation not found.", 404)
             else:
-                # Create conversation with image type
                 title = f"🎨 {image_prompt[:50]}" if len(image_prompt) > 50 else f"🎨 {image_prompt}"
-                conv = db.create_conversation(title, conv_type="image", user_id=user["id"])
+                conv = db.create_conversation(title, conv_type="image", user_id=user_id)
                 conv_id = conv["id"]
 
-            # Save messages
-            db.save_message(conv_id, "user", user_text)
+            if regenerate:
+                db.delete_last_assistant_message(conv_id)
+            else:
+                db.save_message(conv_id, "user", user_text)
             db.save_message(conv_id, "assistant", reply)
-
-            # Log usage
-            db.log_usage(user["id"], "image")
+            db.log_usage(user_id, "image")
 
             return _ok({
                 "reply": reply,
@@ -295,65 +300,63 @@ def chat():
                 "aspect_ratio": aspect_ratio,
             })
 
-        except Exception as exc:
+        except Exception:
             log.exception("Unexpected error during image generation")
             return _error("Image generation failed. Please try again.", 500)
 
     # ── Regular chat (not image request) ──────────────────────────────────────
-    # Check rate limit for chat
-    allowed, error_msg = auth.check_rate_limit(user["id"], "chat")
+    allowed, error_msg = auth.check_rate_limit(user_id, "chat")
     if not allowed:
         return _error(error_msg, 429)
 
-    # Resolve / create conversation
     if conv_id:
-        conv = db.get_conversation(int(conv_id))
-        if not conv or conv["user_id"] != user["id"]:
+        conv = db.get_conversation(conv_id)
+        if not conv or conv["user_id"] != user_id:
             return _error("Conversation not found.", 404)
     else:
-        # Auto-create a conversation titled after the first message
         title = (user_text[:60] + "…") if len(user_text) > 60 else user_text
-        conv  = db.create_conversation(title, user_id=user["id"])
+        conv = db.create_conversation(title, user_id=user_id)
         conv_id = conv["id"]
+
+    if regenerate:
+        db.delete_last_assistant_message(conv_id)
 
     # ── Load history from DB ──────────────────────────────────────────────────
     history = db.get_messages(conv_id)
-
-    # Build the messages list for OpenAI (last 20 turns to stay within limits)
-    openai_messages = [
+    chat_messages = [
         {"role": m["role"], "content": m["content"]}
         for m in history
         if m["role"] in ("user", "assistant")
     ][-20:]
 
-    # Append the new user message
-    openai_messages.append({"role": "user", "content": user_text})
+    if not (regenerate and chat_messages and chat_messages[-1]["role"] == "user" and chat_messages[-1]["content"] == user_text):
+        chat_messages.append({"role": "user", "content": user_text})
+        user_already_saved = False
+    else:
+        user_already_saved = True
 
     # ── Call AI ───────────────────────────────────────────────────────────────
     try:
-        reply = ai_service.get_ai_reply(openai_messages)
+        reply = ai_service.get_ai_reply(chat_messages)
     except ValueError as exc:
-        # User-friendly error — safe to show on the frontend
         return _error(str(exc), 503)
     except Exception:
         log.exception("Unexpected error during AI call")
         return _error("Something went wrong. Please try again.", 500)
 
     # ── Persist messages ──────────────────────────────────────────────────────
-    db.save_message(conv_id, "user",      user_text)
+    if not user_already_saved:
+        db.save_message(conv_id, "user", user_text)
     db.save_message(conv_id, "assistant", reply)
+    db.log_usage(user_id, "chat")
 
-    # Log usage
-    db.log_usage(user["id"], "chat")
-
-    # Auto-title: if this is the very first exchange, use the user message
     conv_data = db.get_conversation(conv_id)
     if conv_data and conv_data["title"] == "New Chat":
         title = (user_text[:60] + "…") if len(user_text) > 60 else user_text
         db.rename_conversation(conv_id, title)
 
     return _ok({
-        "reply":           reply,
+        "reply": reply,
         "conversation_id": conv_id,
     })
 
@@ -402,9 +405,13 @@ def get_image_styles():
 
 
 @app.route("/api/image/cleanup", methods=["POST"])
+@auth.admin_required
 def cleanup_images():
     """Clean up old generated images (admin only)."""
-    days = int(request.args.get("days", 7))
+    try:
+        days = max(1, int(request.args.get("days", 7)))
+    except (TypeError, ValueError):
+        return _error("Invalid 'days' parameter.")
     deleted = free_image_service.cleanup_old_images(days)
     return _ok({"deleted": deleted, "days": days})
 

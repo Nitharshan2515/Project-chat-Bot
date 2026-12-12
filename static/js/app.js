@@ -17,14 +17,13 @@
    ══════════════════════════════════════════════════════════ */
 const MAX_CHARS = 8000;
 
-// Image generation patterns
+// Image generation patterns (aligned with backend free_image_service.py)
 const IMAGE_PATTERNS = [
-  /^generate\s+/i,
-  /^create\s+/i,
+  /^(?:generate|create|make)\s+(?:an?\s+)?(?:image|picture|photo|drawing|art|illustration|wallpaper|logo|portrait)\b/i,
   /^draw\s+/i,
-  /^make\s+image/i,
-  /image\s+generate/i,
-  /படம்\s+generate/i,
+  /^(?:show\s+me\s+)?(?:an?\s+)?(?:image|picture|photo)\s+of\s+/i,
+  /(?:image|padam|படம்)\s+generate\s+(?:pannu|பண்ணு)/i,
+  /(?:image|padam|படம்)\s+(?:varai|வரை)/i,
 ];
 
 /* ══════════════════════════════════════════════════════════
@@ -82,16 +81,18 @@ function renderMarkdown(text) {
     return `\x00CODE${idx}\x00`;
   });
 
-  // Inline code
-  text = text.replace(/`([^`\n]+)`/g, (_, code) =>
-    `<code>${escapeHtml(code)}</code>`
-  );
+  // Inline code (protect with placeholders before HTML escaping)
+  const inlineCodeBlocks = [];
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodeBlocks.length;
+    inlineCodeBlocks.push(escapeHtml(code));
+    return `\x00ICODE${idx}\x00`;
+  });
 
   // Escape HTML in remaining text (not in code)
-  // Split by placeholders, escape non-placeholder parts
-  const parts = text.split(/(\x00CODE\d+\x00)/);
+  const parts = text.split(/(\x00(?:CODE|ICODE)\d+\x00)/);
   text = parts.map(p =>
-    /^\x00CODE\d+\x00$/.test(p) ? p : escapeHtml(p)
+    /^\x00(?:CODE|ICODE)\d+\x00$/.test(p) ? p : escapeHtml(p)
   ).join("");
 
   // Bold and italic (after escaping)
@@ -125,8 +126,16 @@ function renderMarkdown(text) {
     return `<ol>${items}</ol>`;
   });
 
+  // Markdown images: ![alt](url) — supports /static/... and https://...
+  const imageBlocks = [];
+  text = text.replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/static\/)[^\s\)]+)\)/g, (_, alt, url) => {
+    const idx = imageBlocks.length;
+    imageBlocks.push({ alt: alt || "Generated image", url });
+    return `\x00IMG${idx}\x00`;
+  });
+
   // Links
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\)]+)\)/g,
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
   );
 
@@ -136,9 +145,28 @@ function renderMarkdown(text) {
     block = block.trim();
     if (!block) return "";
     if (/^<(h[1-3]|ul|ol|blockquote|pre)/.test(block)) return block;
-    if (/^\x00CODE\d+\x00$/.test(block)) return block;
+    if (/^\x00(CODE|IMG)\d+\x00$/.test(block)) return block;
     return `<p>${block.replace(/\n/g, "<br>")}</p>`;
   }).join("\n");
+
+  // Restore image blocks
+  text = text.replace(/\x00IMG(\d+)\x00/g, (_, i) => {
+    const { alt, url } = imageBlocks[parseInt(i, 10)];
+    const safeUrl = url; // already escapeHtml-processed
+    return `
+<div class="image-container">
+  <img src="${safeUrl}" alt="${alt}" loading="lazy">
+  <div class="image-overlay">
+    <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="image-btn" title="Open in new tab">Open</a>
+    <a href="${safeUrl}" download="nithu-ai-image.png" class="image-btn" title="Download image">Download</a>
+  </div>
+</div>`;
+  });
+
+  // Restore inline code blocks
+  text = text.replace(/\x00ICODE(\d+)\x00/g, (_, i) =>
+    `<code>${inlineCodeBlocks[parseInt(i, 10)]}</code>`
+  );
 
   // Restore code blocks
   text = text.replace(/\x00CODE(\d+)\x00/g, (_, i) => {
@@ -319,7 +347,7 @@ function showWelcomeScreen() {
         </div>
         <div class="suggest-card" onclick="useSuggestion(this)">
           <span class="suggest-emoji">🎨</span>
-          <span class="suggest-text">Generate creative ideas</span>
+          <span class="suggest-text">Generate image of a cute cat</span>
         </div>
         <div class="suggest-card" onclick="useSuggestion(this)">
           <span class="suggest-emoji">📚</span>
@@ -472,22 +500,23 @@ function appendImageMessage(content, imageUrl, wrapper) {
 
   // Extract just the description text (remove markdown image syntax)
   const descMatch = content.match(/\*\*(.+?)\*\*/);
-  const description = descMatch ? descMatch[1] : "Generated image";
+  const description = escapeHtml(descMatch ? descMatch[1] : "Generated image");
+  const safeUrl = escapeHtml(imageUrl);
 
   // Create image container with overlay
   bubble.innerHTML = `
     <div class="image-container">
-      <img src="${imageUrl}" alt="${description}" loading="lazy">
+      <img src="${safeUrl}" alt="${description}" loading="lazy">
       <div class="image-overlay">
-        <button class="image-btn" onclick="window.open('${imageUrl}', '_blank')" title="Open in new tab">
+        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="image-btn" title="Open in new tab">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
             <polyline points="15 3 21 3 21 9"></polyline>
             <line x1="10" y1="14" x2="21" y2="3"></line>
           </svg>
           Open
-        </button>
-        <a href="${imageUrl}" download="nithu-ai-image.png" class="image-btn" title="Download image">
+        </a>
+        <a href="${safeUrl}" download="nithu-ai-image.png" class="image-btn" title="Download image">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
@@ -512,9 +541,12 @@ function appendImageMessage(content, imageUrl, wrapper) {
 
   const actions = document.createElement("div");
   actions.className = "msg-actions";
-  actions.innerHTML = `
-    <button class="msg-action-btn" title="Copy image URL" onclick="copyImageUrl('${imageUrl}')">📋 Copy URL</button>
-  `;
+  const copyUrlBtn = document.createElement("button");
+  copyUrlBtn.className = "msg-action-btn";
+  copyUrlBtn.title = "Copy image URL";
+  copyUrlBtn.textContent = "📋 Copy URL";
+  copyUrlBtn.addEventListener("click", () => copyImageUrl(imageUrl));
+  actions.appendChild(copyUrlBtn);
   meta.appendChild(actions);
 
   body.appendChild(meta);
@@ -605,12 +637,18 @@ async function sendMessage() {
   showTyping();
 
   try {
+    const payload = {
+      message: text,
+      conversation_id: currentConvId,
+    };
+    if (isImageCommand) {
+      payload.style = style;
+      payload.aspect_ratio = aspectRatio;
+    }
+
     const { ok, data } = await apiFetch("/api/chat", {
       method: "POST",
-      body: JSON.stringify({
-        message: text,
-        conversation_id: currentConvId,
-      }),
+      body: JSON.stringify(payload),
     });
 
     hideTyping();
@@ -702,12 +740,20 @@ async function regenerateResponse(btn) {
   showTyping();
 
   try {
+    const isImageCommand = detectImageCommand(msgText);
+    const payload = {
+      message: msgText,
+      conversation_id: currentConvId,
+      regenerate: true,
+    };
+    if (isImageCommand) {
+      payload.style = styleSelect.value;
+      payload.aspect_ratio = aspectRatioSelect.value;
+    }
+
     const { ok, data } = await apiFetch("/api/chat", {
       method: "POST",
-      body: JSON.stringify({
-        message: msgText,
-        conversation_id: currentConvId,
-      }),
+      body: JSON.stringify(payload),
     });
 
     hideTyping();
@@ -717,7 +763,11 @@ async function regenerateResponse(btn) {
       return;
     }
 
-    appendMessage("assistant", data.reply || "(no response)", null, wrapper);
+    if (data.is_image && data.image_url) {
+      appendImageMessage(data.reply || "Generated image", data.image_url, wrapper);
+    } else {
+      appendMessage("assistant", data.reply || "(no response)", null, wrapper);
+    }
     scrollToBottom();
 
   } catch {
@@ -893,8 +943,12 @@ function runConfirm() {
    ══════════════════════════════════════════════════════════ */
 async function openSettings() {
   const { ok, data } = await apiFetch("/health");
+  const providerEl = document.getElementById("settingProvider");
+  if (providerEl) {
+    providerEl.textContent = ok ? (data.provider || "unknown") : "unknown";
+  }
   document.getElementById("settingApiKey").textContent =
-    ok && data.api_key_configured ? "✓ Configured" : "✕ Not set";
+    ok && data.api_key_configured ? "✓ Ready" : "✕ Not set";
   document.getElementById("settingModel").textContent =
     ok ? (data.model || "unknown") : "unknown";
   settingsModal.classList.remove("hidden");
