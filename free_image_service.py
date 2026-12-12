@@ -234,9 +234,19 @@ def generate_image(prompt: str, style: str = "realistic",
         except Exception as exc:
             log.warning("DALL-E fallback failed: %s", exc)
 
+    # 4. Direct browser-side Pollinations URL fallback (useful on cloud IPs like Render)
+    encoded = quote(enhanced_prompt)
+    seed = int(time.time()) % 1000000
+    direct_url = (
+        f"https://image.pollinations.ai/prompt/{encoded}"
+        f"?width={width}&height={height}&nologo=true&seed={seed}"
+    )
     return {
-        "success": False,
-        "error": "Image generation service is temporarily busy. Please try again in a moment.",
+        "success": True,
+        "url": direct_url,
+        "image_path": None,
+        "model": "pollinations/flux-direct",
+        "enhanced_prompt": enhanced_prompt,
     }
 
 

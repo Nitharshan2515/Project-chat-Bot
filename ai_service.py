@@ -108,8 +108,8 @@ def get_provider_status() -> dict:
 
     return {
         "provider": "pollinations",
-        "api_key_configured": True,
-        "model": "pollinations-free",
+        "api_key_configured": False,
+        "model": "pollinations-free (fallback)",
     }
 
 
@@ -255,6 +255,11 @@ def _call_pollinations(full_messages: list[dict]) -> str:
         },
         timeout=30,
     )
+    if response.status_code == 402:
+        raise ValueError(
+            "No GROQ_API_KEY configured on server (free fallback blocked on cloud IP with 402). "
+            "Add GROQ_API_KEY in Render Environment Variables."
+        )
     if response.status_code != 200:
         raise ValueError(f"Pollinations AI error ({response.status_code}).")
 
