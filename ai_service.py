@@ -1,13 +1,15 @@
 """
-ai_service.py – OpenAI integration for NITHU AI.
+ai_service.py – FREE AI integration for NITHU AI.
 
-Uses the OpenAI Responses API (openai >= 3.x SDK).
-Falls back gracefully with user-friendly error messages on every failure mode.
+Uses Groq API (100% FREE, no credit card needed!)
+- 14,400 requests/day limit
+- Super fast inference
+- Good open-source models (Llama 3.3, Mixtral, etc.)
 """
 
 import os
 import logging
-from openai import OpenAI, OpenAIError
+import requests
 
 log = logging.getLogger(__name__)
 
@@ -41,21 +43,9 @@ Safety:
 """
 
 
-def _make_client() -> OpenAI:
-    """Create an OpenAI client, raising ValueError if the key is missing."""
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key or api_key in ("your_api_key_here", "sk-...your-key-here..."):
-        raise ValueError(
-            "OPENAI_API_KEY is not set. "
-            "Open the .env file and add your real OpenAI API key. "
-            "Get one at https://platform.openai.com/api-keys"
-        )
-    return OpenAI(api_key=api_key)
-
-
 def get_ai_reply(messages: list[dict]) -> str:
     """
-    Send conversation history to OpenAI and return the reply text.
+    Send conversation history to Groq API and return the reply text.
 
     Parameters
     ----------
@@ -69,64 +59,95 @@ def get_ai_reply(messages: list[dict]) -> str:
     ------
     ValueError – with a safe, user-readable message on any failure.
     """
-    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
-
-    try:
-        client = _make_client()
-
-        # The Responses API accepts a list of message dicts via `input=`
-        # and a separate `instructions=` for the system prompt.
-        response = client.responses.create(
-            model=model,
-            instructions=SYSTEM_PROMPT,
-            input=messages,
-            max_output_tokens=2048,
+    # Get API key
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key or api_key in ("your_api_key_here", "gsk-..."):
+        raise ValueError(
+            "GROQ_API_KEY is not set. "
+            "Get a FREE API key at https://console.groq.com"
         )
 
-        # output_text is a convenience property on the response object
-        reply = response.output_text
+    # Choose model (all FREE!)
+    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+
+    # Available FREE models:
+    # - llama-3.3-70b-versatile (best, recommended)
+    # - llama-3.1-70b-versatile
+    # - mixtral-8x7b-32768
+    # - gemma2-9b-it
+
+    try:
+        # Prepare messages with system prompt
+        full_messages = [
+            {"role": "system", "content": SYSTEM_PROMPT}
+        ] + messages
+
+        # Call Groq API
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": full_messages,
+                "max_tokens": 2048,
+                "temperature": 0.7,
+            },
+            timeout=30,
+        )
+
+        # Handle errors
+        if response.status_code == 401:
+            raise ValueError(
+                "GROQ_API_KEY is invalid. "
+                "Get a new FREE key at https://console.groq.com"
+            )
+
+        if response.status_code == 429:
+            raise ValueError(
+                "Groq rate limit reached (14,400/day or 30/min). "
+                "Please try again in a few seconds."
+            )
+
+        if response.status_code == 503:
+            raise ValueError(
+                "Groq servers are busy. Please try again in a moment."
+            )
+
+        if response.status_code != 200:
+            log.error("Groq API error: %s - %s", response.status_code, response.text)
+            raise ValueError(
+                f"Groq API error ({response.status_code}). Please try again."
+            )
+
+        # Parse response
+        data = response.json()
+        
+        if "choices" not in data or not data["choices"]:
+            raise ValueError("Groq returned an empty response. Please try again.")
+
+        reply = data["choices"][0]["message"]["content"]
+        
         if not reply or not reply.strip():
-            raise ValueError("OpenAI returned an empty response. Please try again.")
+            raise ValueError("AI returned an empty response. Please try again.")
 
         return reply.strip()
 
+    except requests.exceptions.Timeout:
+        raise ValueError(
+            "Request timed out. Please check your internet connection."
+        )
+
+    except requests.exceptions.ConnectionError:
+        raise ValueError(
+            "Could not connect to Groq API. Check your internet connection."
+        )
+
     except ValueError:
-        # re-raise our own user-friendly messages
+        # Re-raise our own user-friendly messages
         raise
-
-    except OpenAIError as exc:
-        msg = str(exc)
-        status = getattr(exc, "status_code", None)
-
-        log.error("OpenAI API error (status=%s): %s", status, msg)
-
-        if status == 401:
-            raise ValueError(
-                "API key is invalid or expired. "
-                "Check your OPENAI_API_KEY in the .env file."
-            )
-        if status == 429:
-            raise ValueError(
-                "OpenAI rate limit or quota exceeded. "
-                "Check your usage at https://platform.openai.com/usage"
-            )
-        if status == 404 or "does not exist" in msg.lower() or "model" in msg.lower():
-            raise ValueError(
-                f"The model '{model}' is not available on your account. "
-                f"Change OPENAI_MODEL in .env to a model you have access to, "
-                f"e.g. gpt-4o-mini or gpt-4o."
-            )
-        if status == 503 or "overloaded" in msg.lower():
-            raise ValueError("OpenAI servers are busy. Please try again in a moment.")
-
-        # Network / connection errors
-        if "connection" in msg.lower() or "timeout" in msg.lower():
-            raise ValueError(
-                "Could not connect to OpenAI. "
-                "Check your internet connection and try again."
-            )
-
-        raise ValueError("OpenAI returned an error. Please try again.")
 
     except Exception as exc:
         log.exception("Unexpected error in ai_service: %s", exc)
