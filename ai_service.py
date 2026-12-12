@@ -68,13 +68,13 @@ def get_ai_reply(messages: list[dict]) -> str:
         )
 
     # Choose model (all FREE!)
-    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+    model = os.getenv("GROQ_MODEL", "mixtral-8x7b-32768").strip()
 
     # Available FREE models:
-    # - llama-3.3-70b-versatile (best, recommended)
+    # - mixtral-8x7b-32768 (reliable, default)
     # - llama-3.1-70b-versatile
-    # - mixtral-8x7b-32768
     # - gemma2-9b-it
+    # - llama3-70b-8192
 
     try:
         # Prepare messages with system prompt
@@ -114,6 +114,13 @@ def get_ai_reply(messages: list[dict]) -> str:
         if response.status_code == 503:
             raise ValueError(
                 "Groq servers are busy. Please try again in a moment."
+            )
+
+        if response.status_code == 400:
+            error_detail = response.text
+            log.error("Groq API 400 error: %s", error_detail)
+            raise ValueError(
+                f"Groq API request error. Check API key and model name. Details: {error_detail[:200]}"
             )
 
         if response.status_code != 200:
