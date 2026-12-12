@@ -1,0 +1,20 @@
+INSTRUCTIONS TO UPLOAD TEMPLATES FOLDER TO GITHUB:
+
+1. Go to: https://github.com/nitharshan2515-cloud/nithu-ai1
+
+2. Click: "Add file" → "Create new file"
+
+3. In the "Name your file..." box, type exactly:
+   templates/index.html
+
+4. The "/" will automatically create the templates folder!
+
+5. Copy ALL the content from: c:\Project  chat Bot\templates\index.html
+
+6. Paste it into the GitHub editor
+
+7. Scroll down and click "Commit changes"
+
+That's it! The templates folder will be created with index.html inside it.
+
+Then Render will automatically redeploy and your site will work!

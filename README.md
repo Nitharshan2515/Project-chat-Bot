@@ -1,5 +1,7 @@
 # 💜 NITHU AI — Your Personal AI Assistant
 
+![NITHU AI Banner](static/images/banner.svg)
+
 A beautiful, professional AI chatbot built with Flask, OpenAI API, and SQLite.
 
 ---
@@ -51,10 +53,60 @@ Your API key is configured, but **OpenAI billing must be set up** before the cha
 
 ---
 
+## 🎨 BRANDING & IMAGES
+
+NITHU AI வுக்கான எல்லா logo மற்றும் images `static/images/` folder-ல் உள்ளன:
+
+### Available Images:
+
+1. **`logo.svg`** - Main logo (200x200px)
+   - Use for general branding
+   - Purple gradient circle with "N"
+   - Animated sparkles
+
+2. **`icon-512.svg`** - App icon (512x512px)
+   - Use for app icons, profile pictures
+   - High resolution with dark background
+   - Perfect for mobile home screen
+
+3. **`favicon.svg`** - Browser tab icon (64x64px)
+   - Automatically loads in browser tabs
+   - Simple, clean design
+   - Optimized for small sizes
+
+4. **`banner.svg`** - Social media banner (1200x630px)
+   - Use for social media posts
+   - GitHub repository cover
+   - Website headers
+   - Includes logo, title, and feature tags
+
+### How to Use:
+
+```html
+<!-- In HTML -->
+<img src="{{ url_for('static', filename='images/logo.svg') }}" alt="NITHU AI Logo">
+
+<!-- Direct path -->
+<img src="/static/images/logo.svg" alt="NITHU AI">
+```
+
+### Brand Colors:
+
+```css
+Primary Purple:   #a855f7
+Secondary Purple: #8b5cf6
+Dark Purple:      #7c3aed
+Background:       #0a0a14
+Text:             #ffffff
+```
+
+---
+
 ## 🎯 FEATURES
 
 ### Core Features
 - ✅ Real OpenAI GPT-4o-mini integration
+- ✅ **FREE AI Image Generation** (Stable Diffusion XL - NO API key!)
 - ✅ Persistent chat history (SQLite database)
 - ✅ Multiple conversations (sidebar)
 - ✅ Rename & delete conversations
@@ -64,6 +116,20 @@ Your API key is configured, but **OpenAI billing must be set up** before the cha
 - ✅ Code blocks with syntax highlighting
 - ✅ Code copy buttons
 - ✅ Markdown rendering
+
+### Image Generation (NEW! 🎨)
+- 🎨 **100% FREE** - Uses Hugging Face public API (no cost!)
+- 🖼️ Stable Diffusion XL, SD 2.1, SD 1.5
+- 🎭 6 Style Presets (Realistic, Anime, 3D, Cinematic, Artistic, Illustration)
+- 📐 5 Aspect Ratios (1:1, 16:9, 9:16, 4:3, 3:2)
+- 💾 Auto-save generated images
+- 📱 Mobile-responsive image display
+- 🔄 Regenerate & download images
+- 🏠 Optional local model support (offline, unlimited)
+
+**Commands:** `generate cat`, `create sunset`, `draw landscape`
+
+📖 [Full Image Generation Guide](IMAGE_GENERATION_GUIDE.md)
 
 ### Design
 - 💜 Premium dark glassmorphism theme

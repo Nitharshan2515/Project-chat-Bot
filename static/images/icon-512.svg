@@ -1,0 +1,68 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Background -->
+  <rect width="512" height="512" rx="110" fill="#0a0a14"/>
+
+  <!-- Gradient Definitions -->
+  <defs>
+    <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#a855f7;stop-opacity:1" />
+      <stop offset="50%" style="stop-color:#8b5cf6;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#7c3aed;stop-opacity:1" />
+    </linearGradient>
+
+    <linearGradient id="whiteGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#ffffff;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#f3e8ff;stop-opacity:0.95" />
+    </linearGradient>
+
+    <!-- Glow -->
+    <filter id="iconGlow">
+      <feGaussianBlur stdDeviation="8" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Shadow -->
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="4" stdDeviation="12" flood-opacity="0.6" flood-color="#7c3aed"/>
+    </filter>
+  </defs>
+
+  <!-- Main Circle -->
+  <circle cx="256" cy="256" r="180" fill="url(#purpleGrad)" filter="url(#shadow)"/>
+
+  <!-- Inner rings for depth -->
+  <circle cx="256" cy="256" r="180" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="3"/>
+  <circle cx="256" cy="256" r="170" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
+
+  <!-- Letter N -->
+  <text x="256" y="340" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif"
+        font-size="220" font-weight="900" fill="url(#whiteGrad)"
+        text-anchor="middle" letter-spacing="-5" filter="url(#iconGlow)">N</text>
+
+  <!-- Decorative sparkles -->
+  <g opacity="0.9">
+    <circle cx="380" cy="170" r="6" fill="white">
+      <animate attributeName="opacity" values="0.3;1;0.3" dur="2s" repeatCount="indefinite"/>
+    </circle>
+
+    <circle cx="140" cy="320" r="5" fill="white">
+      <animate attributeName="opacity" values="0.2;0.9;0.2" dur="2.5s" repeatCount="indefinite"/>
+    </circle>
+
+    <circle cx="390" cy="300" r="4" fill="white">
+      <animate attributeName="opacity" values="0.4;1;0.4" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+
+    <circle cx="130" cy="180" r="4.5" fill="white">
+      <animate attributeName="opacity" values="0.3;0.85;0.3" dur="2.2s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+
+  <!-- Bottom label -->
+  <text x="256" y="470" font-family="'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif"
+        font-size="32" font-weight="700" fill="#a855f7"
+        text-anchor="middle" letter-spacing="2">NITHU AI</text>
+</svg>

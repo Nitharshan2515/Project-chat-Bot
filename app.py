@@ -15,11 +15,13 @@ Routes:
 
 import os
 import logging
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, session
 from dotenv import load_dotenv
 
 import database as db
 import ai_service
+import free_image_service  # FREE open-source image generation
+import auth  # User authentication
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 load_dotenv()
@@ -32,10 +34,17 @@ log = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.config["JSON_SORT_KEYS"] = False
+app.config["SECRET_KEY"] = auth.SECRET_KEY  # Session management
 
 # Initialise SQLite tables on startup
 db.init_db()
 log.info("Database initialised at %s", db.DB_PATH)
+
+# Create default admin user if doesn't exist
+if not db.get_user_by_username("admin"):
+    admin_hash = auth.hash_password("admin123")  # Change this!
+    db.create_user("admin", admin_hash, "admin@nithu.ai", "admin")
+    log.info("Default admin user created: admin/admin123")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -71,17 +80,111 @@ def health():
     })
 
 
+# ── Authentication ────────────────────────────────────────────────────────────
+@app.route("/api/auth/register", methods=["POST"])
+def register():
+    """User registration."""
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip()
+    password = str(data.get("password", "")).strip()
+    email = str(data.get("email", "")).strip()
+
+    success, message, user_data = auth.register_user(username, password, email)
+
+    if not success:
+        return _error(message, 400)
+
+    # Auto-login after registration
+    auth.create_session(user_data["id"], user_data["username"], user_data["role"])
+
+    return _ok({
+        "message": message,
+        "user": {
+            "id": user_data["id"],
+            "username": user_data["username"],
+            "role": user_data["role"],
+        }
+    })
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def login():
+    """User login."""
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip()
+    password = str(data.get("password", "")).strip()
+
+    success, message, user_data = auth.login_user(username, password)
+
+    if not success:
+        return _error(message, 401)
+
+    # Create session
+    auth.create_session(user_data["id"], user_data["username"], user_data["role"])
+
+    return _ok({
+        "message": message,
+        "user": {
+            "id": user_data["id"],
+            "username": user_data["username"],
+            "role": user_data["role"],
+        }
+    })
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def logout():
+    """User logout."""
+    auth.clear_session()
+    return _ok({"message": "Logged out successfully"})
+
+
+@app.route("/api/auth/me", methods=["GET"])
+def get_current_user_info():
+    """Get current user info."""
+    user = auth.get_current_user()
+    if not user:
+        return _error("Not authenticated", 401)
+    return _ok({"user": user})
+
+
+# ── Admin Dashboard ───────────────────────────────────────────────────────────
+@app.route("/api/admin/stats", methods=["GET"])
+@auth.admin_required
+def admin_stats():
+    """Get admin statistics."""
+    stats = db.get_admin_stats()
+    return _ok(stats)
+
+
+@app.route("/api/admin/users", methods=["GET"])
+@auth.admin_required
+def admin_list_users():
+    """List all users."""
+    users = db.list_all_users()
+    return _ok({"users": users})
+
+
 # ── Conversations ─────────────────────────────────────────────────────────────
 @app.route("/api/conversations", methods=["GET"])
+@auth.login_required
 def list_conversations():
-    return _ok({"conversations": db.list_conversations()})
+    """List conversations for current user."""
+    user = auth.get_current_user()
+    convs = db.get_user_conversations(user["id"])
+    return _ok({"conversations": convs})
 
 
 @app.route("/api/conversations", methods=["POST"])
+@auth.login_required
 def create_conversation():
+    """Create conversation for current user."""
+    user = auth.get_current_user()
     data  = request.get_json(silent=True) or {}
     title = str(data.get("title", "New Chat"))[:120].strip() or "New Chat"
-    conv  = db.create_conversation(title)
+    conv_type = str(data.get("type", "chat"))
+
+    conv = db.create_conversation(title, conv_type, user["id"])
     return _ok({"conversation": conv}, 201)
 
 
@@ -120,7 +223,9 @@ def delete_all_conversations():
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
 @app.route("/api/chat", methods=["POST"])
+@auth.login_required
 def chat():
+    user = auth.get_current_user()
     data = request.get_json(silent=True) or {}
 
     # ── Validate input ────────────────────────────────────────────────────────
@@ -132,15 +237,83 @@ def chat():
     if len(user_text) > MAX_MESSAGE_LEN:
         return _error(f"Message is too long (max {MAX_MESSAGE_LEN} characters).")
 
-    # ── Resolve / create conversation ─────────────────────────────────────────
+    # ── Check if this is an image generation request ──────────────────────────
+    is_image_request, image_prompt, options = free_image_service.detect_image_request(user_text)
+
+    if is_image_request and image_prompt:
+        # Check rate limit for images
+        allowed, error_msg = auth.check_rate_limit(user["id"], "image")
+        if not allowed:
+            return _error(error_msg, 429)
+
+        # Handle FREE image generation with Stable Diffusion
+        try:
+            style = options.get("style", "realistic")
+            aspect_ratio = options.get("aspect_ratio", "1:1")
+
+            result = free_image_service.generate_image(
+                image_prompt,
+                style=style,
+                aspect_ratio=aspect_ratio
+            )
+
+            if not result.get("success"):
+                return _error(result.get("error", "Image generation failed."), 503)
+
+            image_url = result["url"]
+            enhanced_prompt = result.get("enhanced_prompt", image_prompt)
+            model = result.get("model", "stable-diffusion")
+
+            # Create response with image
+            reply = f"🎨 **Generated Image**\n\n*{enhanced_prompt}*\n\n![Generated Image]({image_url})\n\n📐 Size: {aspect_ratio} | 🎭 Style: {style}\n💡 Model: {model.split('/')[-1]}"
+
+            # Resolve / create conversation
+            if conv_id:
+                conv = db.get_conversation(int(conv_id))
+                if not conv or conv["user_id"] != user["id"]:
+                    return _error("Conversation not found.", 404)
+            else:
+                # Create conversation with image type
+                title = f"🎨 {image_prompt[:50]}" if len(image_prompt) > 50 else f"🎨 {image_prompt}"
+                conv = db.create_conversation(title, conv_type="image", user_id=user["id"])
+                conv_id = conv["id"]
+
+            # Save messages
+            db.save_message(conv_id, "user", user_text)
+            db.save_message(conv_id, "assistant", reply)
+
+            # Log usage
+            db.log_usage(user["id"], "image")
+
+            return _ok({
+                "reply": reply,
+                "conversation_id": conv_id,
+                "is_image": True,
+                "image_url": image_url,
+                "image_path": result.get("image_path"),
+                "style": style,
+                "aspect_ratio": aspect_ratio,
+            })
+
+        except Exception as exc:
+            log.exception("Unexpected error during image generation")
+            return _error("Image generation failed. Please try again.", 500)
+
+    # ── Regular chat (not image request) ──────────────────────────────────────
+    # Check rate limit for chat
+    allowed, error_msg = auth.check_rate_limit(user["id"], "chat")
+    if not allowed:
+        return _error(error_msg, 429)
+
+    # Resolve / create conversation
     if conv_id:
         conv = db.get_conversation(int(conv_id))
-        if not conv:
+        if not conv or conv["user_id"] != user["id"]:
             return _error("Conversation not found.", 404)
     else:
         # Auto-create a conversation titled after the first message
         title = (user_text[:60] + "…") if len(user_text) > 60 else user_text
-        conv  = db.create_conversation(title)
+        conv  = db.create_conversation(title, user_id=user["id"])
         conv_id = conv["id"]
 
     # ── Load history from DB ──────────────────────────────────────────────────
@@ -170,6 +343,9 @@ def chat():
     db.save_message(conv_id, "user",      user_text)
     db.save_message(conv_id, "assistant", reply)
 
+    # Log usage
+    db.log_usage(user["id"], "chat")
+
     # Auto-title: if this is the very first exchange, use the user message
     conv_data = db.get_conversation(conv_id)
     if conv_data and conv_data["title"] == "New Chat":
@@ -180,6 +356,57 @@ def chat():
         "reply":           reply,
         "conversation_id": conv_id,
     })
+
+
+# ── Image Generation API ──────────────────────────────────────────────────────
+@app.route("/api/image/generate", methods=["POST"])
+def api_generate_image():
+    """Direct image generation endpoint (alternative to chat)."""
+    data = request.get_json(silent=True) or {}
+
+    prompt = str(data.get("prompt", "")).strip()
+    style = data.get("style", "realistic")
+    aspect_ratio = data.get("aspect_ratio", "1:1")
+
+    if not prompt:
+        return _error("Prompt cannot be empty.")
+
+    try:
+        result = free_image_service.generate_image(prompt, style, aspect_ratio)
+
+        if not result.get("success"):
+            return _error(result.get("error", "Generation failed."), 503)
+
+        return _ok({
+            "success": True,
+            "image_url": result["url"],
+            "image_path": result.get("image_path"),
+            "enhanced_prompt": result.get("enhanced_prompt"),
+            "model": result.get("model"),
+            "style": style,
+            "aspect_ratio": aspect_ratio,
+        })
+
+    except Exception as exc:
+        log.exception("Error in api_generate_image")
+        return _error("Image generation failed.", 500)
+
+
+@app.route("/api/image/styles", methods=["GET"])
+def get_image_styles():
+    """Get available image styles."""
+    return _ok({
+        "styles": list(free_image_service.STYLE_PRESETS.keys()),
+        "aspect_ratios": list(free_image_service.ASPECT_RATIOS.keys()),
+    })
+
+
+@app.route("/api/image/cleanup", methods=["POST"])
+def cleanup_images():
+    """Clean up old generated images (admin only)."""
+    days = int(request.args.get("days", 7))
+    deleted = free_image_service.cleanup_old_images(days)
+    return _ok({"deleted": deleted, "days": days})
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────

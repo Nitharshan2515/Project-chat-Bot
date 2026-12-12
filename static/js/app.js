@@ -17,6 +17,16 @@
    ══════════════════════════════════════════════════════════ */
 const MAX_CHARS = 8000;
 
+// Image generation patterns
+const IMAGE_PATTERNS = [
+  /^generate\s+/i,
+  /^create\s+/i,
+  /^draw\s+/i,
+  /^make\s+image/i,
+  /image\s+generate/i,
+  /படம்\s+generate/i,
+];
+
 /* ══════════════════════════════════════════════════════════
    State
    ══════════════════════════════════════════════════════════ */
@@ -35,6 +45,11 @@ const convList       = document.getElementById("convList");
 const searchInput    = document.getElementById("searchInput");
 const charCounter    = document.getElementById("charCounter");
 const headerConvName = document.getElementById("headerConvName");
+
+/* Image options */
+const imageOptions     = document.getElementById("imageOptions");
+const styleSelect      = document.getElementById("styleSelect");
+const aspectRatioSelect = document.getElementById("aspectRatioSelect");
 
 /* Modals */
 const renameModal    = document.getElementById("renameModal");
@@ -430,6 +445,91 @@ function appendMessage(role, content, timestamp, wrapper) {
 }
 
 /* ══════════════════════════════════════════════════════════
+   Append image message
+   ══════════════════════════════════════════════════════════ */
+function appendImageMessage(content, imageUrl, wrapper) {
+  if (!wrapper) wrapper = getOrCreateWrapper();
+
+  const timeStr = formatTime(new Date().toISOString());
+
+  const row = document.createElement("div");
+  row.className = "message-row bot";
+  row.dataset.role = "assistant";
+  row.dataset.content = content;
+
+  const avatar = document.createElement("div");
+  avatar.className = "msg-avatar";
+  avatar.textContent = "N";
+  avatar.style.background = "var(--text-primary)";
+  avatar.style.color = "var(--bg-main)";
+  row.appendChild(avatar);
+
+  const body = document.createElement("div");
+  body.className = "msg-body";
+
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+
+  // Extract just the description text (remove markdown image syntax)
+  const descMatch = content.match(/\*\*(.+?)\*\*/);
+  const description = descMatch ? descMatch[1] : "Generated image";
+
+  // Create image container with overlay
+  bubble.innerHTML = `
+    <div class="image-container">
+      <img src="${imageUrl}" alt="${description}" loading="lazy">
+      <div class="image-overlay">
+        <button class="image-btn" onclick="window.open('${imageUrl}', '_blank')" title="Open in new tab">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <line x1="10" y1="14" x2="21" y2="3"></line>
+          </svg>
+          Open
+        </button>
+        <a href="${imageUrl}" download="nithu-ai-image.png" class="image-btn" title="Download image">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          Download
+        </a>
+      </div>
+    </div>
+  `;
+
+  body.appendChild(bubble);
+
+  // Meta row
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+
+  const timeEl = document.createElement("span");
+  timeEl.className = "msg-time";
+  timeEl.textContent = timeStr;
+  meta.appendChild(timeEl);
+
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  actions.innerHTML = `
+    <button class="msg-action-btn" title="Copy image URL" onclick="copyImageUrl('${imageUrl}')">📋 Copy URL</button>
+  `;
+  meta.appendChild(actions);
+
+  body.appendChild(meta);
+  row.appendChild(body);
+
+  wrapper.appendChild(row);
+  return row;
+}
+
+function copyImageUrl(url) {
+  copyToClipboard(url);
+  showToast("Image URL copied!", "success", 1800);
+}
+
+/* ══════════════════════════════════════════════════════════
    Typing indicator
    ══════════════════════════════════════════════════════════ */
 function showTyping() {
@@ -477,16 +577,30 @@ async function sendMessage() {
   // Clear welcome screen
   document.getElementById("welcomeScreen")?.remove();
 
+  // Check if this is an image command and get options
+  const isImageCommand = detectImageCommand(text);
+  const style = isImageCommand ? styleSelect.value : null;
+  const aspectRatio = isImageCommand ? aspectRatioSelect.value : null;
+
   messageInput.value = "";
   autoResizeInput();
   updateCharCounter();
+  updateImageOptionsVisibility(); // Hide options panel
 
   lastUserMessage = text;
   isBusy = true;
   sendBtn.disabled = true;
 
   const wrapper = getOrCreateWrapper();
-  appendMessage("user", text, null, wrapper);
+
+  // Add visual indicator for image requests
+  if (isImageCommand) {
+    const userRow = appendMessage("user", text, null, wrapper);
+    userRow.classList.add('has-image-request');
+  } else {
+    appendMessage("user", text, null, wrapper);
+  }
+
   scrollToBottom();
   showTyping();
 
@@ -511,7 +625,15 @@ async function sendMessage() {
       currentConvId = data.conversation_id;
     }
 
-    appendMessage("assistant", data.reply || "(no response)", null, wrapper);
+    // Check if response contains an image
+    if (data.is_image && data.image_url) {
+      // Handle image response
+      appendImageMessage(data.reply || "Generated image", data.image_url, wrapper);
+    } else {
+      // Regular text response
+      appendMessage("assistant", data.reply || "(no response)", null, wrapper);
+    }
+
     scrollToBottom();
     loadConversations(); // refresh sidebar
 
@@ -652,9 +774,13 @@ function updateCharCounter() {
   else if (len > MAX_CHARS * 0.75) charCounter.classList.add("warn");
 }
 
+/* ══════════════════════════════════════════════════════════
+   Input handlers
+   ══════════════════════════════════════════════════════════ */
 messageInput.addEventListener("input", () => {
   autoResizeInput();
   updateCharCounter();
+  updateImageOptionsVisibility();
 });
 
 messageInput.addEventListener("keydown", e => {
@@ -847,3 +973,98 @@ settingsModal?.addEventListener("click", e => {
   updateCharCounter();
   messageInput.focus();
 })();
+
+
+/* ══════════════════════════════════════════════════════════
+   Mobile Keyboard Handling
+   Ensures input stays visible when keyboard opens
+   ══════════════════════════════════════════════════════════ */
+(function setupMobileKeyboardHandling() {
+  if (!messageInput) return;
+
+  // Detect mobile device
+  const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+  if (!isMobile) return;
+
+  // When input gets focus, scroll to make it visible
+  messageInput.addEventListener("focus", () => {
+    setTimeout(() => {
+      // Scroll the input into view
+      messageInput.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      // Also scroll chat area to bottom to show latest messages
+      if (chatArea) {
+        chatArea.scrollTop = chatArea.scrollHeight;
+      }
+    }, 300); // Wait for keyboard animation
+  });
+
+  // Prevent viewport zoom on input focus (already handled via CSS font-size: 16px)
+  // But also handle resize events when keyboard appears/disappears
+  let lastHeight = window.innerHeight;
+
+  window.addEventListener("resize", () => {
+    const currentHeight = window.innerHeight;
+
+    // If height decreased significantly, keyboard likely opened
+    if (lastHeight - currentHeight > 150) {
+      setTimeout(() => {
+        if (document.activeElement === messageInput) {
+          messageInput.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 100);
+    }
+
+    lastHeight = currentHeight;
+  });
+
+  // Handle iOS specific viewport issues
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    // Fix for iOS address bar hide/show
+    const setVH = () => {
+      const vh = window.innerHeight * 0.01;
+      document.documentElement.style.setProperty('--vh', `${vh}px`);
+    };
+
+    setVH();
+    window.addEventListener('resize', setVH);
+    window.addEventListener('orientationchange', setVH);
+  }
+
+  // Smooth scroll to bottom after sending message
+  const originalSendMessage = window.sendMessage;
+  if (originalSendMessage) {
+    window.sendMessage = async function() {
+      await originalSendMessage.call(this);
+
+      setTimeout(() => {
+        if (chatArea) {
+          chatArea.scrollTo({
+            top: chatArea.scrollHeight,
+            behavior: "smooth"
+          });
+        }
+      }, 100);
+    };
+  }
+})();
+
+
+/* ══════════════════════════════════════════════════════════
+   Image Generation Options
+   ══════════════════════════════════════════════════════════ */
+function detectImageCommand(text) {
+  return IMAGE_PATTERNS.some(pattern => pattern.test(text));
+}
+
+function updateImageOptionsVisibility() {
+  const text = messageInput.value.trim();
+  if (detectImageCommand(text)) {
+    imageOptions.classList.remove('hidden');
+  } else {
+    imageOptions.classList.add('hidden');
+  }
+}
+
+// Listen to input changes (already defined above - removed duplicate)
