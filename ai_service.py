@@ -68,13 +68,12 @@ def get_ai_reply(messages: list[dict]) -> str:
         )
 
     # Choose model (all FREE!)
-    model = os.getenv("GROQ_MODEL", "mixtral-8x7b-32768").strip()
+    model = os.getenv("GROQ_MODEL", "llama3-8b-8192").strip()
 
-    # Available FREE models:
-    # - mixtral-8x7b-32768 (reliable, default)
-    # - llama-3.1-70b-versatile
-    # - gemma2-9b-it
-    # - llama3-70b-8192
+    # Available FREE models (as of Dec 2026):
+    # - llama3-8b-8192 (fast, reliable, default)
+    # - llama3-70b-8192 (more capable)
+    # - gemma2-9b-it (alternative)
 
     try:
         # Prepare messages with system prompt
