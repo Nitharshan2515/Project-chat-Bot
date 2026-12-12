@@ -8,7 +8,7 @@ Tables:
 
 import sqlite3
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 # ── Path ────────────────────────────────────────────────────────────────────
 DB_DIR  = os.path.join(os.path.dirname(__file__), "instance")
@@ -249,6 +249,28 @@ def get_user_usage(user_id: int, action: str, hours: int = 1) -> int:
             "SELECT COUNT(*) FROM usage_logs WHERE user_id = ? AND action = ? AND timestamp >= ?",
             (user_id, action, cutoff_str),
         ).fetchone()
+
+    return row[0] if row else 0
+
+
+def count_user_actions(user_id: int, action: str, since: datetime = None) -> int:
+    """
+    Count user actions since a specific datetime.
+    If since is None, count all actions.
+    """
+    if since:
+        cutoff_str = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM usage_logs WHERE user_id = ? AND action = ? AND timestamp >= ?",
+                (user_id, action, cutoff_str),
+            ).fetchone()
+    else:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM usage_logs WHERE user_id = ? AND action = ?",
+                (user_id, action),
+            ).fetchone()
 
     return row[0] if row else 0
 
