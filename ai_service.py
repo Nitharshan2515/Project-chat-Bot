@@ -60,81 +60,82 @@ def get_ai_reply(messages: list[dict]) -> str:
     ValueError – with a safe, user-readable message on any failure.
     """
     # Use Hugging Face Inference API (FREE, no API key needed!)
-    model = "microsoft/Phi-3-mini-4k-instruct"
+    # Try multiple models for reliability
+    models = [
+        "microsoft/Phi-3-mini-4k-instruct",
+        "mistralai/Mistral-7B-Instruct-v0.2",
+        "google/flan-t5-large",
+    ]
     
-    # Alternative FREE models:
-    # - microsoft/Phi-3-mini-4k-instruct (fast, good quality)
-    # - mistralai/Mistral-7B-Instruct-v0.2
-    # - meta-llama/Llama-3.2-1B-Instruct
+    last_error = None
+    
+    for model in models:
+        try:
+            # Build conversation text
+            conversation = ""
+            for msg in messages[-5:]:  # Last 5 messages to stay within limits
+                role = msg["role"]
+                content = msg["content"]
+                if role == "user":
+                    conversation += f"User: {content}\n"
+                elif role == "assistant":
+                    conversation += f"Assistant: {content}\n"
+            
+            conversation += f"{SYSTEM_PROMPT}\n\nAssistant:"
 
-    try:
-        # Build conversation text
-        conversation = SYSTEM_PROMPT + "\n\n"
-        for msg in messages[-10:]:  # Last 10 messages
-            role = msg["role"]
-            content = msg["content"]
-            if role == "user":
-                conversation += f"User: {content}\n"
-            elif role == "assistant":
-                conversation += f"Assistant: {content}\n"
-        
-        conversation += "Assistant:"
-
-        # Call Hugging Face Inference API (FREE, no key!)
-        response = requests.post(
-            f"https://api-inference.huggingface.co/models/{model}",
-            headers={"Content-Type": "application/json"},
-            json={
-                "inputs": conversation,
-                "parameters": {
-                    "max_new_tokens": 500,
-                    "temperature": 0.7,
-                    "return_full_text": False,
-                }
-            },
-            timeout=30,
-        )
-
-        if response.status_code == 503:
-            raise ValueError(
-                "AI model is loading. Please wait 20 seconds and try again."
+            # Call Hugging Face Inference API (FREE, no key!)
+            response = requests.post(
+                f"https://api-inference.huggingface.co/models/{model}",
+                headers={"Content-Type": "application/json"},
+                json={
+                    "inputs": conversation[-2000:],  # Limit input length
+                    "parameters": {
+                        "max_new_tokens": 300,
+                        "temperature": 0.7,
+                        "return_full_text": False,
+                    }
+                },
+                timeout=20,
             )
 
-        if response.status_code != 200:
-            log.error("HF API error: %s - %s", response.status_code, response.text)
-            raise ValueError(
-                f"AI service error ({response.status_code}). Please try again."
-            )
-
-        # Parse response
-        data = response.json()
-        
-        if isinstance(data, list) and len(data) > 0:
-            reply = data[0].get("generated_text", "")
-        elif isinstance(data, dict):
-            reply = data.get("generated_text", "")
-        else:
-            raise ValueError("AI returned unexpected response format.")
-        
-        if not reply or not reply.strip():
-            raise ValueError("AI returned an empty response. Please try again.")
-
-        return reply.strip()
-
-    except requests.exceptions.Timeout:
-        raise ValueError(
-            "Request timed out. Please check your internet connection."
-        )
-
-    except requests.exceptions.ConnectionError:
-        raise ValueError(
-            "Could not connect to AI service. Check your internet connection."
-        )
-
-    except ValueError:
-        # Re-raise our own user-friendly messages
-        raise
-
-    except Exception as exc:
-        log.exception("Unexpected error in ai_service: %s", exc)
-        raise ValueError("An unexpected error occurred. Please try again.")
+            if response.status_code == 503:
+                log.warning(f"Model {model} is loading, trying next...")
+                last_error = "Model is loading"
+                continue
+                
+            if response.status_code == 200:
+                # Parse response
+                data = response.json()
+                
+                if isinstance(data, list) and len(data) > 0:
+                    reply = data[0].get("generated_text", "")
+                elif isinstance(data, dict):
+                    reply = data.get("generated_text", "") or data.get("generated_text", "")
+                else:
+                    reply = str(data)
+                
+                if reply and reply.strip():
+                    return reply.strip()
+                    
+            log.warning(f"Model {model} failed with status {response.status_code}, trying next...")
+            last_error = f"Status {response.status_code}"
+            
+        except requests.exceptions.Timeout:
+            log.warning(f"Model {model} timed out, trying next...")
+            last_error = "Timeout"
+            continue
+            
+        except requests.exceptions.ConnectionError:
+            log.warning(f"Connection error with {model}, trying next...")
+            last_error = "Connection error"
+            continue
+            
+        except Exception as e:
+            log.warning(f"Model {model} error: {e}, trying next...")
+            last_error = str(e)
+            continue
+    
+    # All models failed
+    raise ValueError(
+        f"AI service temporarily unavailable. Please try again in a moment. (Last error: {last_error})"
+    )
