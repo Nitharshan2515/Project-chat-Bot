@@ -71,8 +71,13 @@ def _clean_reply(text: str) -> str:
     return cleaned or text.strip()
 
 
+def _clean_key(value: str) -> str:
+    """Remove accidental whitespace/newlines from pasted API keys."""
+    return re.sub(r"\s+", "", value or "")
+
+
 def _is_valid_key(value: str, placeholders: tuple[str, ...]) -> bool:
-    v = (value or "").strip()
+    v = _clean_key(value)
     return bool(v) and v not in placeholders and not v.startswith("your_")
 
 
@@ -115,6 +120,7 @@ def get_provider_status() -> dict:
 
 def _call_groq(full_messages: list[dict], api_key: str) -> str:
     """Call Groq chat completions API with automatic fallback across active models."""
+    api_key = _clean_key(api_key)
     configured = os.getenv("GROQ_MODEL", "").strip()
     models_to_try = []
     if configured and configured not in GROQ_DEPRECATED_MODELS:
@@ -132,6 +138,7 @@ def _call_groq(full_messages: list[dict], api_key: str) -> str:
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
+                    "User-Agent": "NITHU-AI/1.0",
                 },
                 json={
                     "model": model,
@@ -143,27 +150,33 @@ def _call_groq(full_messages: list[dict], api_key: str) -> str:
             )
 
             if response.status_code == 401:
-                raise ValueError("GROQ_API_KEY is invalid.")
+                raise ValueError("GROQ_API_KEY is invalid (401). Check your key in Render Environment Variables.")
+
+            if response.status_code == 403:
+                log.warning("Groq 403 on %s: %s", model, response.text[:200])
+                last_error = f"Groq forbidden (403): {response.text[:120]}"
+                continue
 
             if response.status_code == 429:
-                last_error = "Groq rate limit reached"
+                last_error = "Groq rate limit reached (429)"
                 log.warning("Groq rate limit on %s, trying next...", model)
                 continue
 
             if response.status_code in (400, 404):
                 log.warning("Groq model %s unavailable (%s): %s", model, response.status_code, response.text[:200])
-                last_error = f"Model {model} unavailable"
+                last_error = f"Groq {model} error ({response.status_code}): {response.text[:120]}"
                 continue
 
             if response.status_code != 200:
-                log.warning("Groq %s returned %s", model, response.status_code)
+                log.warning("Groq %s returned %s: %s", model, response.status_code, response.text[:200])
                 last_error = f"Groq status {response.status_code}"
                 continue
 
             data = response.json()
             choices = data.get("choices") or []
             if choices:
-                content = _clean_reply(choices[0].get("message", {}).get("content", ""))
+                raw_content = choices[0].get("message", {}).get("content") or ""
+                content = _clean_reply(raw_content)
                 if content:
                     return content
 
@@ -292,7 +305,7 @@ def get_ai_reply(messages: list[dict]) -> str:
     full_messages = [{"role": "system", "content": SYSTEM_PROMPT}] + messages
     errors = []
 
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    groq_key = _clean_key(os.getenv("GROQ_API_KEY", ""))
     if _is_valid_key(groq_key, ("your_groq_api_key_here", "your_api_key_here", "gsk-...")):
         try:
             return _call_groq(full_messages, groq_key)
@@ -300,7 +313,7 @@ def get_ai_reply(messages: list[dict]) -> str:
             log.warning("Groq provider failed: %s", exc)
             errors.append(str(exc))
 
-    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    openai_key = _clean_key(os.getenv("OPENAI_API_KEY", ""))
     if _is_valid_key(openai_key, ("your_api_key_here", "sk-...", "sk-...your-key-here...")):
         try:
             return _call_openai(full_messages, openai_key)
@@ -308,7 +321,7 @@ def get_ai_reply(messages: list[dict]) -> str:
             log.warning("OpenAI provider failed: %s", exc)
             errors.append(str(exc))
 
-    hf_token = os.getenv("HF_TOKEN", "").strip()
+    hf_token = _clean_key(os.getenv("HF_TOKEN", ""))
     if _is_valid_key(hf_token, ("your_hf_token_here", "hf_...")):
         try:
             return _call_huggingface(full_messages, hf_token)
@@ -316,14 +329,15 @@ def get_ai_reply(messages: list[dict]) -> str:
             log.warning("Hugging Face provider failed: %s", exc)
             errors.append(str(exc))
 
-    # Free, zero-config fallback so deployed apps work even without env keys
+    # Free, zero-config fallback when no configured provider succeeded
     try:
         return _call_pollinations(full_messages)
     except Exception as exc:
         log.warning("Pollinations fallback failed: %s", exc)
-        errors.append(str(exc))
+        if not errors:
+            errors.append(str(exc))
 
-    last_error = errors[-1] if errors else "No AI provider available"
+    last_error = errors[0] if errors else "No AI provider available"
     raise ValueError(
         f"AI service temporarily unavailable. Please try again in a moment. (Last error: {last_error})"
     )
